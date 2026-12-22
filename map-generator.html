@@ -186,15 +186,11 @@
 </head>
 <body>
   <header>
-    <h1>Генератор карт · 32×32 studs</h1>
+    <h1>Генератор карт</h1>
     <a href="game.html">Правила игры</a>
   </header>
   <div class="layout">
     <aside>
-      <p class="panel-title">Параметры</p>
-
-      <p class="export-hint">Арена: два прохода с вертикальными укрытиями, зеркало лево/право. Темы: Коридоры, Карманы, Ступени. Стены — детали 2×1. Проёмы от 4 stud, без узких дыр. На карте сетка и точки stud для сборки.</p>
-
       <label for="wallBudget">Лимит стен в stud (2 stud на деталь 2×1)</label>
       <input type="number" id="wallBudget" min="40" max="400" value="280" />
 
@@ -228,7 +224,7 @@
     </main>
   </div>
 
-  <script src="map-engine.js?v=12"></script>
+  <script src="map-engine.js?v=13"></script>
   <script>
     if (!window.LegoMapEngine) {
       document.body.insertAdjacentHTML(
@@ -271,17 +267,10 @@
       const a = result.analysis;
       document.getElementById("stats").innerHTML =
         `Сид: <strong>${result.seed}</strong><br>` +
-        `Карта: <strong>${result.mapLabel}</strong> · тема: <strong>${result.themeLabel ?? "—"}</strong> · деплой: ${result.deployLabel}<br>` +
-        `Стен (stud): <strong>${result.wallsUsed}</strong> / ${result.wallBudget} (${Math.round(100 * result.wallsUsed / result.wallBudget)}%)<br>` +
-        `Путь фигурки 4×4: <strong>${a.basePathSteps}</strong> шагов · <span class="${a.baseConnected ? "ok" : ""}">${a.baseConnected ? "связность есть" : "нет пути"}</span>`;
+        `Карта: <strong>${result.mapLabel}</strong> · деплой: ${result.deployLabel}<br>` +
+        `Стен (stud): <strong>${result.wallsUsed}</strong> / ${result.wallBudget} (${Math.round(100 * result.wallsUsed / result.wallBudget)}%)`;
 
-      const ul = document.getElementById("playNotes");
-      ul.innerHTML = "";
-      for (const note of a.playNotes) {
-        const li = document.createElement("li");
-        li.textContent = note;
-        ul.appendChild(li);
-      }
+      document.getElementById("playNotes").innerHTML = "";
     }
 
     function saveJpg() {

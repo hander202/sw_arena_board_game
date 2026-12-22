@@ -12,8 +12,8 @@
   const TILE = { FLOOR: 0, WALL: 1, CONNECTOR: 2, SPAWN: 3, SEAM: 4 };
   const MapType = { ARENA: "arena" };
   const MAP_LABEL = { arena: "Арена" };
-  const DeployLayout = { EDGES: "edges_4" };
-  const DEPLOY_LABELS = { edges_4: "Полосы 4 stud у краёв" };
+  const DeployLayout = { CORNERS: "corners_4" };
+  const DEPLOY_LABELS = { corners_4: "Квадраты 4×4 в углах" };
 
   const ARENA_THEMES = [
     ["Коридоры", [0]],
@@ -47,9 +47,12 @@
 
   function spawnCells() {
     const cells = [];
-    for (let y = 0; y < HEIGHT; y++) {
-      for (let x = 0; x < EDGE_DEPTH; x++) cells.push([x, y]);
-      for (let x = WIDTH - EDGE_DEPTH; x < WIDTH; x++) cells.push([x, y]);
+    for (const y0 of [0, HEIGHT - BASE_SIZE]) {
+      for (const x0 of [0, WIDTH - BASE_SIZE]) {
+        for (let y = y0; y < y0 + BASE_SIZE; y++) {
+          for (let x = x0; x < x0 + BASE_SIZE; x++) cells.push([x, y]);
+        }
+      }
     }
     return cells;
   }
@@ -165,40 +168,51 @@
     placeRun(grid, 4, 31, bricks, true, budget, zone);
   }
 
-  function weave(grid, budget, zone, outerX, innerX) {
-    pillar(grid, budget, zone, outerX, 1, 4);
+  function pick(rng, options) {
+    return options[Math.min(options.length - 1, Math.floor(rng() * options.length))];
+  }
+
+  function columns(rng) {
+    const outer = pick(rng, [5, 6, 7, 8]);
+    let inner = outer + pick(rng, [5, 6]);
+    if (inner > 13) inner = 13;
+    if (inner < outer + 5) inner = outer + 5;
+    return [outer, inner];
+  }
+
+  function weave(grid, budget, zone, outerX, innerX, outerTop = 1, outerBot = 23) {
+    pillar(grid, budget, zone, outerX, outerTop, 4);
     pillar(grid, budget, zone, innerX, 6, 3);
     pillar(grid, budget, zone, innerX, 16, 2);
     pillar(grid, budget, zone, innerX, 20, 3);
-    pillar(grid, budget, zone, outerX, 23, 4);
+    pillar(grid, budget, zone, outerX, outerBot, 4);
   }
 
   function coversCorridors(grid, rng, budget, zone) {
-    divider(grid, budget, zone, 8);
-    weave(grid, budget, zone, 7, 12);
-    rails(grid, budget, zone, rng() > 0.5 ? 5 : 4);
+    const [outer, inner] = columns(rng);
+    divider(grid, budget, zone, pick(rng, [8, 10]));
+    weave(grid, budget, zone, outer, inner);
+    rails(grid, budget, zone, pick(rng, [3, 4, 5]));
   }
 
   function coversPockets(grid, rng, budget, zone) {
+    const outer = pick(rng, [6, 7]);
     divider(grid, budget, zone, 8);
-    pillar(grid, budget, zone, 7, 1, 4);
+    pillar(grid, budget, zone, outer, 1, 4);
     pillar(grid, budget, zone, 12, 6, 3);
     pillar(grid, budget, zone, 13, 12, 2);
     pillar(grid, budget, zone, 13, 16, 2);
     pillar(grid, budget, zone, 12, 20, 3);
-    pillar(grid, budget, zone, 7, 23, 4);
-    rails(grid, budget, zone, rng() > 0.5 ? 5 : 4);
+    pillar(grid, budget, zone, outer, 23, 4);
+    rails(grid, budget, zone, pick(rng, [3, 4, 5]));
   }
 
   function coversSteps(grid, rng, budget, zone) {
-    divider(grid, budget, zone, 8);
-    if (rng() > 0.5) {
-      weave(grid, budget, zone, 6, 11);
-      rails(grid, budget, zone, 5);
-    } else {
-      weave(grid, budget, zone, 8, 13);
-      rails(grid, budget, zone, 4);
-    }
+    const [outer, inner] = columns(rng);
+    divider(grid, budget, zone, pick(rng, [8, 10]));
+    if (rng() > 0.5) weave(grid, budget, zone, outer, inner, 1, 22);
+    else weave(grid, budget, zone, Math.min(outer + 1, 8), inner, 2, 23);
+    rails(grid, budget, zone, pick(rng, [3, 4, 5]));
   }
 
   function buildArena(grid, rng, budget, zone, themeLabel) {
@@ -400,8 +414,8 @@
       mapLabel: MAP_LABEL.arena,
       wallsUsed: countWalls(grid),
       wallBudget,
-      deploy: DeployLayout.EDGES,
-      deployLabel: DEPLOY_LABELS.edges_4,
+      deploy: DeployLayout.CORNERS,
+      deployLabel: DEPLOY_LABELS.corners_4,
       themeLabel,
       analysis: {
         baseConnected: baseSteps != null,

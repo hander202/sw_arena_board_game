@@ -246,53 +246,71 @@ def _rails(
     place_run(grid, 4, 31, bricks, True, budget, zone)
 
 
+def _pick(rng: Callable[[], float], options: Sequence[int]) -> int:
+    return options[min(len(options) - 1, int(rng() * len(options)))]
+
+
+def _columns(rng: Callable[[], float], outer_shift: int = 0) -> Tuple[int, int]:
+    outer = _pick(rng, (5, 6, 7, 8)) + outer_shift
+    inner = outer + _pick(rng, (5, 6))
+    if inner > 13:
+        inner = 13
+    if inner < outer + 5:
+        inner = outer + 5
+    return outer, inner
+
+
 def _weave(
     grid: List[List[Tile]],
     budget: Budget,
     zone: Set[Tuple[int, int]],
     outer_x: int,
     inner_x: int,
+    outer_top: int = 1,
+    outer_bot: int = 23,
 ) -> None:
     """Вертикальные стойки: фигурка 4×4 обходит их сверху или снизу прохода."""
-    _pillar(grid, budget, zone, outer_x, 1, 4)
+    _pillar(grid, budget, zone, outer_x, outer_top, 4)
     _pillar(grid, budget, zone, inner_x, 6, 3)
     _pillar(grid, budget, zone, inner_x, 16, 2)
     _pillar(grid, budget, zone, inner_x, 20, 3)
-    _pillar(grid, budget, zone, outer_x, 23, 4)
+    _pillar(grid, budget, zone, outer_x, outer_bot, 4)
 
 
 def _covers_corridors(
     grid: List[List[Tile]], rng: Callable[[], float], budget: Budget, zone: Set[Tuple[int, int]]
 ) -> None:
-    _divider(grid, budget, zone, 8)
-    _weave(grid, budget, zone, 7, 12)
-    _rails(grid, budget, zone, 5 if rng() > 0.5 else 4)
+    outer, inner = _columns(rng)
+    _divider(grid, budget, zone, _pick(rng, (8, 10)))
+    _weave(grid, budget, zone, outer, inner)
+    _rails(grid, budget, zone, _pick(rng, (3, 4, 5)))
 
 
 def _covers_pockets(
     grid: List[List[Tile]], rng: Callable[[], float], budget: Budget, zone: Set[Tuple[int, int]]
 ) -> None:
+    # Карман проверен на стойке x=12: соседняя стойка и щель перегородки не смыкаются.
+    outer = _pick(rng, (6, 7))
     _divider(grid, budget, zone, 8)
-    # Нижняя стойка короче: рядом встаёт карман, щель до соседней стены остаётся 4.
-    _pillar(grid, budget, zone, 7, 1, 4)
+    _pillar(grid, budget, zone, outer, 1, 4)
     _pillar(grid, budget, zone, 12, 6, 3)
     _pillar(grid, budget, zone, 13, 12, 2)
     _pillar(grid, budget, zone, 13, 16, 2)
     _pillar(grid, budget, zone, 12, 20, 3)
-    _pillar(grid, budget, zone, 7, 23, 4)
-    _rails(grid, budget, zone, 5 if rng() > 0.5 else 4)
+    _pillar(grid, budget, zone, outer, 23, 4)
+    _rails(grid, budget, zone, _pick(rng, (3, 4, 5)))
 
 
 def _covers_steps(
     grid: List[List[Tile]], rng: Callable[[], float], budget: Budget, zone: Set[Tuple[int, int]]
 ) -> None:
-    _divider(grid, budget, zone, 8)
+    outer, inner = _columns(rng, outer_shift=0)
+    _divider(grid, budget, zone, _pick(rng, (8, 10)))
     if rng() > 0.5:
-        _weave(grid, budget, zone, 6, 11)
-        _rails(grid, budget, zone, 5)
+        _weave(grid, budget, zone, outer, inner, outer_top=1, outer_bot=22)
     else:
-        _weave(grid, budget, zone, 8, 13)
-        _rails(grid, budget, zone, 4)
+        _weave(grid, budget, zone, min(outer + 1, 8), inner, outer_top=2, outer_bot=23)
+    _rails(grid, budget, zone, _pick(rng, (3, 4, 5)))
 
 
 def build_arena_layout(
@@ -382,7 +400,7 @@ def analyze_map(grid: Sequence[Sequence[Tile]], spec: DeploySpec) -> MapAnalysis
     base_steps = bfs_unit_path(grid, spec)
     notes = [
         "Арена 32×32: два прохода с преградами, зеркало лево/право, стены 2×1.",
-        "Фигурка 4×4 stud, деплой у противоположных краёв.",
+        "Фигурка 4×4 stud, деплой в угловых квадратах 4×4.",
     ]
     if base_steps is not None:
         notes.append(f"Путь 4×4: ~{base_steps} шагов якоря.")

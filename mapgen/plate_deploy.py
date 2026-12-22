@@ -1,4 +1,4 @@
-"""Деплой: полосы 4 stud у левого и правого края (32×32)."""
+"""Деплой: квадраты 4×4 в углах пластины 32×32."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,24 +11,24 @@ BASE_SIZE = 4
 
 
 class DeployLayout(StrEnum):
-    EDGES = "edges_4"
+    CORNERS = "corners_4"
 
 
 @dataclass
 class DeploySpec:
-    layout: DeployLayout = DeployLayout.EDGES
+    layout: DeployLayout = DeployLayout.CORNERS
 
 
-DEPLOY_LABELS = {DeployLayout.EDGES: "Полосы 4 stud у краёв"}
+DEPLOY_LABELS = {DeployLayout.CORNERS: "Квадраты 4×4 в углах"}
 
 
 def spawn_cells(_spec: DeploySpec | None = None) -> list[tuple[int, int]]:
     cells: list[tuple[int, int]] = []
-    for y in range(HEIGHT):
-        for x in range(EDGE_DEPTH):
-            cells.append((x, y))
-        for x in range(WIDTH - EDGE_DEPTH, WIDTH):
-            cells.append((x, y))
+    for y0 in (0, HEIGHT - BASE_SIZE):
+        for x0 in (0, WIDTH - BASE_SIZE):
+            for y in range(y0, y0 + BASE_SIZE):
+                for x in range(x0, x0 + BASE_SIZE):
+                    cells.append((x, y))
     return cells
 
 
@@ -37,4 +37,4 @@ def pick_deploy(_seed: int) -> DeploySpec:
 
 
 def spawn_anchor_unit(_spec: DeploySpec) -> tuple[int, int, int, int]:
-    return 2, HEIGHT // 2, WIDTH - 3, HEIGHT // 2
+    return 1, 1, WIDTH - 2, 1

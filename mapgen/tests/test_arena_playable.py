@@ -20,8 +20,12 @@ from conftest import SMOKE_SEEDS, VISUAL_ARENA_SEED
 
 PLAY_SEEDS = SMOKE_SEEDS + (VISUAL_ARENA_SEED, 42, 100, 777, 2899774525)
 PASSAGES = {
-    "upper": (1, 13),
-    "lower": (18, 30),
+    "upper": (0, 13),
+    "lower": (18, 31),
+}
+CORNER_ROUTES = {
+    "upper": ((0, 0), (WIDTH - BASE_W, 0)),
+    "lower": ((0, HEIGHT - BASE_W), (WIDTH - BASE_W, HEIGHT - BASE_W)),
 }
 CENTER = (10, 10, 12, 12)  # x, y, w, h — зона удержания 12×12
 THEMES = {"Коридоры", "Карманы", "Ступени"}
@@ -129,11 +133,34 @@ def _passage_wall_count(grid, y0, y1):
     return walls
 
 
+def _corner_route_open(grid, start, goal, y0, y1):
+    if not can_place_unit(grid, start[0], start[1]) or not can_place_unit(grid, goal[0], goal[1]):
+        return False
+    q = deque([start])
+    seen = {start}
+    while q:
+        ax, ay = q.popleft()
+        if (ax, ay) == goal:
+            return True
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = ax + dx, ay + dy
+            if (nx, ny) in seen:
+                continue
+            if ny < y0 or ny + BASE_W - 1 > y1:
+                continue
+            if not can_place_unit(grid, nx, ny):
+                continue
+            seen.add((nx, ny))
+            q.append((nx, ny))
+    return False
+
+
 def test_two_passages_are_traversable_by_4x4():
     for seed in PLAY_SEEDS:
         grid = _grid(generate_map(GenerationConfig(map_type=MapType.ARENA, seed=seed)))
         for name, (y0, y1) in PASSAGES.items():
-            assert _unit_reaches_across(grid, y0, y1), f"seed={seed} passage={name}"
+            start, goal = CORNER_ROUTES[name]
+            assert _corner_route_open(grid, start, goal, y0, y1), f"seed={seed} passage={name}"
 
 
 def test_passages_have_obstacles_and_no_straight_crossing():
@@ -165,22 +192,40 @@ def test_medium_wall_density():
 def test_themes_vary_and_layouts_differ():
     labels = set()
     layouts = {}
-    for seed in range(24):
+    unique = set()
+    for seed in range(36):
         res = generate_map(GenerationConfig(map_type=MapType.ARENA, seed=seed))
         labels.add(res.theme_label)
         key = tuple(tuple(int(c) for c in row) for row in res.grid)
         layouts.setdefault(res.theme_label, set()).add(key)
+        unique.add(key)
     assert labels <= THEMES
     assert len(labels) == 3
-    assert any(len(v) >= 2 for v in layouts.values())
+    assert len(unique) >= 18
+    assert all(len(v) >= 4 for v in layouts.values())
 
 
-def test_no_walls_in_deploy_strips():
+def test_deploy_is_four_corner_squares():
+    from mapgen.plate_deploy import spawn_cells
+
+    cells = set(spawn_cells())
+    expected = set()
+    for y0 in (0, HEIGHT - 4):
+        for x0 in (0, WIDTH - 4):
+            for y in range(y0, y0 + 4):
+                for x in range(x0, x0 + 4):
+                    expected.add((x, y))
+    assert cells == expected
+
+
+def test_no_walls_in_deploy_corners():
+    from mapgen.plate_deploy import spawn_cells
+
+    corners = set(spawn_cells())
     for seed in PLAY_SEEDS:
         grid = _grid(generate_map(GenerationConfig(map_type=MapType.ARENA, seed=seed)))
-        for y in range(HEIGHT):
-            for x in list(range(4)) + list(range(WIDTH - 4, WIDTH)):
-                assert grid[y][x] != Tile.WALL, seed
+        for x, y in corners:
+            assert grid[y][x] != Tile.WALL, seed
 
 
 def _narrow_wall_gaps(grid):

@@ -30,8 +30,8 @@ def test_default_budget():
     assert DEFAULT_WALL_BUDGET == 280
 
 
-def test_deploy_edges_only():
-    assert pick_deploy(1).layout == DeployLayout.EDGES
+def test_deploy_corners_only():
+    assert pick_deploy(1).layout == DeployLayout.CORNERS
 
 
 def test_map_display():
