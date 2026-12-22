@@ -156,7 +156,7 @@
   }
 
   function divider(grid, budget, zone, gap) {
-    placeSeparator(grid, 15, [[gap, 6]], budget, zone);
+    placeSeparator(grid, 15, [[gap, 8]], budget, zone);
   }
 
   function pillar(grid, budget, zone, x, y, bricks) {
@@ -192,7 +192,7 @@
     const [outer, inner] = columns(rng);
     divider(grid, budget, zone, pick(rng, [8, 10]));
     weave(grid, budget, zone, outer, inner);
-    rails(grid, budget, zone, pick(rng, [3, 4, 5]));
+    rails(grid, budget, zone, 6);
   }
 
   function coversPockets(grid, rng, budget, zone) {
@@ -204,15 +204,315 @@
     pillar(grid, budget, zone, 13, 16, 2);
     pillar(grid, budget, zone, 12, 20, 3);
     pillar(grid, budget, zone, outer, 23, 4);
-    rails(grid, budget, zone, pick(rng, [3, 4, 5]));
+    rails(grid, budget, zone, 6);
   }
 
   function coversSteps(grid, rng, budget, zone) {
     const [outer, inner] = columns(rng);
     divider(grid, budget, zone, pick(rng, [8, 10]));
-    if (rng() > 0.5) weave(grid, budget, zone, outer, inner, 1, 22);
-    else weave(grid, budget, zone, Math.min(outer + 1, 8), inner, 2, 23);
-    rails(grid, budget, zone, pick(rng, [3, 4, 5]));
+    if (rng() > 0.5) weave(grid, budget, zone, outer, inner, 1, 23);
+    else {
+      const outer2 = Math.min(outer + 1, 8);
+      const inner2 = Math.min(Math.max(inner, outer2 + 5), 13);
+      weave(grid, budget, zone, outer2, inner2, 1, 23);
+    }
+    rails(grid, budget, zone, 6);
+  }
+
+  function wallCount(grid) {
+    return countWalls(grid);
+  }
+
+  function narrowGaps(grid) {
+    const scan = (cells) => {
+      const n = cells.length;
+      let i = 0;
+      while (i < n) {
+        if (cells[i] === TILE.WALL) {
+          i += 1;
+          continue;
+        }
+        const start = i;
+        while (i < n && cells[i] !== TILE.WALL) i += 1;
+        if (start > 0 && i < n && cells[start - 1] === TILE.WALL && cells[i] === TILE.WALL && i - start >= 1 && i - start <= 3) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (let y = 0; y < HEIGHT; y++) if (scan(Array.from(grid[y]))) return true;
+    for (let x = 0; x < WIDTH; x++) {
+      const col = [];
+      for (let y = 0; y < HEIGHT; y++) col.push(grid[y][x]);
+      if (scan(col)) return true;
+    }
+    return false;
+  }
+
+  function cornerRoute(grid, start, goal, y0, y1) {
+    if (!canPlace(grid, start[0], start[1]) || !canPlace(grid, goal[0], goal[1])) return false;
+    const q = [start];
+    const seen = new Set([start.join(",")]);
+    while (q.length) {
+      const [ax, ay] = q.shift();
+      if (ax === goal[0] && ay === goal[1]) return true;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nx = ax + dx;
+        const ny = ay + dy;
+        const key = `${nx},${ny}`;
+        if (seen.has(key) || ny < y0 || ny + BASE_SIZE - 1 > y1 || !canPlace(grid, nx, ny)) continue;
+        seen.add(key);
+        q.push([nx, ny]);
+      }
+    }
+    return false;
+  }
+
+  function centerOk(grid) {
+    let walls = 0;
+    const seen = new Set();
+    let clusters = 0;
+    for (let y = 10; y < 22; y++) {
+      let run = 0;
+      for (let x = 10; x < 22; x++) {
+        if (grid[y][x] !== TILE.WALL) {
+          run = 0;
+          continue;
+        }
+        walls += 1;
+        if (y !== 15) {
+          run += 1;
+          if (run > 1) return false;
+        }
+        const key = `${x},${y}`;
+        if (seen.has(key)) continue;
+        clusters += 1;
+        const q = [[x, y]];
+        seen.add(key);
+        while (q.length) {
+          const [cx, cy] = q.pop();
+          for (const [dx, dy] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ]) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            const nk = `${nx},${ny}`;
+            if (nx >= 10 && nx < 22 && ny >= 10 && ny < 22 && !seen.has(nk) && grid[ny][nx] === TILE.WALL) {
+              seen.add(nk);
+              q.push([nx, ny]);
+            }
+          }
+        }
+      }
+    }
+    const ratio = walls / 144;
+    return ratio >= 0.06 && ratio <= 0.4 && clusters >= 2 && clusters <= 8;
+  }
+
+  function smallComponent(grid) {
+    const seen = new Set();
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const key = `${x},${y}`;
+        if (grid[y][x] !== TILE.WALL || seen.has(key)) continue;
+        const q = [[x, y]];
+        seen.add(key);
+        let size = 0;
+        while (q.length) {
+          const [cx, cy] = q.pop();
+          size += 1;
+          for (const [dx, dy] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ]) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            const nk = `${nx},${ny}`;
+            if (inBounds(nx, ny) && !seen.has(nk) && grid[ny][nx] === TILE.WALL) {
+              seen.add(nk);
+              q.push([nx, ny]);
+            }
+          }
+        }
+        if (size < 4) return true;
+      }
+    }
+    return false;
+  }
+
+  function straightOpen(grid) {
+    for (let ay = 0; ay <= HEIGHT - BASE_SIZE; ay++) {
+      if (canPlace(grid, 0, ay) && Array.from({ length: WIDTH - BASE_SIZE + 1 }, (_, ax) => canPlace(grid, ax, ay)).every(Boolean)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function floorSealed(grid, zone) {
+    const seen = new Set();
+    const q = [];
+    for (const key of zone) {
+      const [x, y] = key.split(",").map(Number);
+      if (grid[y][x] !== TILE.WALL) {
+        seen.add(key);
+        q.push([x, y]);
+      }
+    }
+    while (q.length) {
+      const [x, y] = q.pop();
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const nk = `${nx},${ny}`;
+        if (inBounds(nx, ny) && !seen.has(nk) && grid[ny][nx] !== TILE.WALL) {
+          seen.add(nk);
+          q.push([nx, ny]);
+        }
+      }
+    }
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        if (grid[y][x] !== TILE.WALL && !seen.has(`${x},${y}`)) return true;
+      }
+    }
+    return false;
+  }
+
+  function unitUnreachable(grid) {
+    const starts = [];
+    for (const ay of [0, HEIGHT - BASE_SIZE]) {
+      for (const ax of [0, WIDTH - BASE_SIZE]) {
+        if (canPlace(grid, ax, ay)) starts.push([ax, ay]);
+      }
+    }
+    const seen = new Set(starts.map(([ax, ay]) => `${ax},${ay}`));
+    const q = starts.slice();
+    while (q.length) {
+      const [ax, ay] = q.pop();
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nx = ax + dx;
+        const ny = ay + dy;
+        const nk = `${nx},${ny}`;
+        if (!seen.has(nk) && canPlace(grid, nx, ny)) {
+          seen.add(nk);
+          q.push([nx, ny]);
+        }
+      }
+    }
+    for (let ay = 0; ay <= HEIGHT - BASE_SIZE; ay++) {
+      for (let ax = 0; ax <= WIDTH - BASE_SIZE; ax++) {
+        if (canPlace(grid, ax, ay) && !seen.has(`${ax},${ay}`)) return true;
+      }
+    }
+    return false;
+  }
+
+  function layoutOk(grid, zone) {
+    for (const key of zone) {
+      const [x, y] = key.split(",").map(Number);
+      if (grid[y][x] === TILE.WALL) return false;
+    }
+    if (!wallsTileAs2x1(grid) || !wallsAreOneThick(grid)) return false;
+    if (narrowGaps(grid) || smallComponent(grid) || straightOpen(grid) || !centerOk(grid)) return false;
+    if (floorSealed(grid, zone) || unitUnreachable(grid)) return false;
+    return cornerRoute(grid, [0, 0], [WIDTH - BASE_SIZE, 0], 0, 13) && cornerRoute(grid, [0, HEIGHT - BASE_SIZE], [WIDTH - BASE_SIZE, HEIGHT - BASE_SIZE], 18, 31);
+  }
+
+  function sideTouch(grid, cells) {
+    const marked = new Set(cells.map(([x, y]) => `${x},${y}`));
+    for (const [x, y] of cells) {
+      for (const dx of [-1, 1]) {
+        const nx = x + dx;
+        if (nx >= 0 && nx < WIDTH && grid[y][nx] === TILE.WALL && !marked.has(`${nx},${y}`)) return true;
+      }
+    }
+    return false;
+  }
+
+  function tryBrick(grid, zone, cells, clean) {
+    const uniq = [];
+    const seen = new Set();
+    for (const cell of cells) {
+      const key = cell.join(",");
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniq.push(cell);
+      }
+    }
+    if (uniq.some(([x, y]) => zone.has(`${x},${y}`) || !inBounds(x, y) || grid[y][x] === TILE.WALL)) return false;
+    if (clean && sideTouch(grid, uniq)) return false;
+    for (const [x, y] of uniq) grid[y][x] = TILE.WALL;
+    if (layoutOk(grid, zone) && wallCount(grid) <= 180) return true;
+    for (const [x, y] of uniq) grid[y][x] = TILE.FLOOR;
+    return false;
+  }
+
+  function shuffle(rng, items) {
+    const out = items.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+
+  function cloneGrid(grid) {
+    return grid.map((row) => Uint8Array.from(row));
+  }
+
+  function densify(grid, zone, seed, target = 152, salt = 123) {
+    const rng = makeRng((seed + salt) >>> 0);
+    const vertical = [];
+    for (let y = 1; y < HEIGHT - 2; y++) for (let x = PLAY_X0; x < 14; x++) vertical.push([x, y]);
+    const shuffledVertical = shuffle(rng, vertical);
+    for (const clean of [true, false]) {
+      for (const [x, y] of shuffledVertical) {
+        if (wallCount(grid) >= target) return;
+        tryBrick(grid, zone, [
+          [x, y],
+          [x, y + 1],
+          [WIDTH - 1 - x, y],
+          [WIDTH - 1 - x, y + 1],
+        ], clean);
+      }
+    }
+    const horizontal = [];
+    for (let y = 1; y < HEIGHT - 1; y++) for (let x = PLAY_X0; x < 15; x++) horizontal.push([x, y]);
+    const shuffledHorizontal = shuffle(rng, horizontal);
+    for (const clean of [true, false]) {
+      for (const [x, y] of shuffledHorizontal) {
+        if (wallCount(grid) >= target) return;
+        tryBrick(grid, zone, [
+          [x, y],
+          [x + 1, y],
+          [WIDTH - 2 - x, y],
+          [WIDTH - 1 - x, y],
+        ], clean);
+      }
+    }
   }
 
   function buildArena(grid, rng, budget, zone, themeLabel) {
@@ -405,6 +705,18 @@
     const zone = spawnSet();
     buildArena(grid, rng, budget, zone, themeLabel);
     enforceWalls(grid, zone);
+    const base = cloneGrid(grid);
+    let chosen = grid;
+    for (const salt of [123, 0, 14, 21, 84, 182]) {
+      const next = cloneGrid(base);
+      densify(next, zone, seed, 152, salt);
+      if (layoutOk(next, zone) && wallCount(next) >= 150) {
+        chosen = next;
+        break;
+      }
+      if (wallCount(next) > wallCount(chosen)) chosen = next;
+    }
+    grid.splice(0, grid.length, ...chosen);
     markSpawn(grid);
     const baseSteps = bfsUnit(grid);
     return {

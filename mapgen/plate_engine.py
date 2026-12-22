@@ -16,7 +16,7 @@ from mapgen.plate_deploy import (
     spawn_anchor_unit,
     spawn_cells,
 )
-from mapgen.wall_rules_2x1 import enforce_walls, validate_walls
+from mapgen.wall_rules_2x1 import enforce_walls, validate_walls, walls_are_one_thick, walls_tile_as_2x1
 
 EXPORT_CELL_PX = 24
 DEFAULT_WALL_BUDGET = 280
@@ -228,8 +228,8 @@ def place_separator(
 
 
 def _divider(grid: List[List[Tile]], budget: Budget, zone: Set[Tuple[int, int]], gap: int) -> None:
-    """Одна перегородка толщиной 1: щели шириной 6, фигурка 4×4 проходит."""
-    place_separator(grid, 15, ((gap, 6),), budget, zone)
+    """Одна перегородка толщиной 1: щели шириной 8, фигурка 4×4 проходит в дверь."""
+    place_separator(grid, 15, ((gap, 8),), budget, zone)
 
 
 def _pillar(
@@ -283,7 +283,7 @@ def _covers_corridors(
     outer, inner = _columns(rng)
     _divider(grid, budget, zone, _pick(rng, (8, 10)))
     _weave(grid, budget, zone, outer, inner)
-    _rails(grid, budget, zone, _pick(rng, (3, 4, 5)))
+    _rails(grid, budget, zone, 6)
 
 
 def _covers_pockets(
@@ -298,7 +298,7 @@ def _covers_pockets(
     _pillar(grid, budget, zone, 13, 16, 2)
     _pillar(grid, budget, zone, 12, 20, 3)
     _pillar(grid, budget, zone, outer, 23, 4)
-    _rails(grid, budget, zone, _pick(rng, (3, 4, 5)))
+    _rails(grid, budget, zone, 6)
 
 
 def _covers_steps(
@@ -307,10 +307,233 @@ def _covers_steps(
     outer, inner = _columns(rng, outer_shift=0)
     _divider(grid, budget, zone, _pick(rng, (8, 10)))
     if rng() > 0.5:
-        _weave(grid, budget, zone, outer, inner, outer_top=1, outer_bot=22)
+        _weave(grid, budget, zone, outer, inner, outer_top=1, outer_bot=23)
     else:
-        _weave(grid, budget, zone, min(outer + 1, 8), inner, outer_top=2, outer_bot=23)
-    _rails(grid, budget, zone, _pick(rng, (3, 4, 5)))
+        outer2 = min(outer + 1, 8)
+        inner2 = min(max(inner, outer2 + 5), 13)
+        _weave(grid, budget, zone, outer2, inner2, outer_top=1, outer_bot=23)
+    _rails(grid, budget, zone, 6)
+
+
+def _wall_count(grid: Sequence[Sequence[Tile]]) -> int:
+    return sum(1 for row in grid for cell in row if cell == Tile.WALL)
+
+
+def _narrow_gaps(grid: Sequence[Sequence[Tile]]) -> bool:
+    def scan(cells: Sequence[Tile]) -> bool:
+        n = len(cells)
+        i = 0
+        while i < n:
+            if cells[i] == Tile.WALL:
+                i += 1
+                continue
+            start = i
+            while i < n and cells[i] != Tile.WALL:
+                i += 1
+            if start > 0 and i < n and cells[start - 1] == Tile.WALL and cells[i] == Tile.WALL:
+                if 1 <= i - start <= 3:
+                    return True
+        return False
+
+    return any(scan(row) for row in grid) or any(
+        scan([grid[y][x] for y in range(HEIGHT)]) for x in range(WIDTH)
+    )
+
+
+def _corner_route(grid: Sequence[Sequence[Tile]], start: Tuple[int, int], goal: Tuple[int, int], y0: int, y1: int) -> bool:
+    if not can_place_unit(grid, start[0], start[1]) or not can_place_unit(grid, goal[0], goal[1]):
+        return False
+    q: Deque[Tuple[int, int]] = deque([start])
+    seen = {start}
+    while q:
+        ax, ay = q.popleft()
+        if (ax, ay) == goal:
+            return True
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = ax + dx, ay + dy
+            if (nx, ny) in seen or ny < y0 or ny + BASE_SIZE - 1 > y1:
+                continue
+            if not can_place_unit(grid, nx, ny):
+                continue
+            seen.add((nx, ny))
+            q.append((nx, ny))
+    return False
+
+
+def _center_ok(grid: Sequence[Sequence[Tile]]) -> bool:
+    walls = 0
+    seen: Set[Tuple[int, int]] = set()
+    clusters = 0
+    for y in range(10, 22):
+        run = 0
+        for x in range(10, 22):
+            if grid[y][x] != Tile.WALL:
+                run = 0
+                continue
+            walls += 1
+            if y != 15:
+                run += 1
+                if run > 1:
+                    return False
+            if (x, y) in seen:
+                continue
+            clusters += 1
+            q: Deque[Tuple[int, int]] = deque([(x, y)])
+            seen.add((x, y))
+            while q:
+                cx, cy = q.popleft()
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = cx + dx, cy + dy
+                    if 10 <= nx < 22 and 10 <= ny < 22 and (nx, ny) not in seen and grid[ny][nx] == Tile.WALL:
+                        seen.add((nx, ny))
+                        q.append((nx, ny))
+    ratio = walls / 144
+    return 0.06 <= ratio <= 0.40 and 2 <= clusters <= 8
+
+
+def _small_component(grid: Sequence[Sequence[Tile]]) -> bool:
+    seen: Set[Tuple[int, int]] = set()
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            if grid[y][x] != Tile.WALL or (x, y) in seen:
+                continue
+            q: Deque[Tuple[int, int]] = deque([(x, y)])
+            seen.add((x, y))
+            size = 0
+            while q:
+                cx, cy = q.popleft()
+                size += 1
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = cx + dx, cy + dy
+                    if 0 <= nx < WIDTH and 0 <= ny < HEIGHT and (nx, ny) not in seen and grid[ny][nx] == Tile.WALL:
+                        seen.add((nx, ny))
+                        q.append((nx, ny))
+            if size < 4:
+                return True
+    return False
+
+
+def _straight_open(grid: Sequence[Sequence[Tile]]) -> bool:
+    for ay in range(HEIGHT - BASE_SIZE + 1):
+        if can_place_unit(grid, 0, ay) and all(can_place_unit(grid, ax, ay) for ax in range(WIDTH - BASE_SIZE + 1)):
+            return True
+    return False
+
+
+def _floor_sealed(grid: Sequence[Sequence[Tile]], zone: Set[Tuple[int, int]]) -> bool:
+    seen: Set[Tuple[int, int]] = set()
+    q: Deque[Tuple[int, int]] = deque()
+    for x, y in zone:
+        if grid[y][x] != Tile.WALL:
+            seen.add((x, y))
+            q.append((x, y))
+    while q:
+        x, y = q.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if in_bounds(nx, ny) and (nx, ny) not in seen and grid[ny][nx] != Tile.WALL:
+                seen.add((nx, ny))
+                q.append((nx, ny))
+    return any(grid[y][x] != Tile.WALL and (x, y) not in seen for y in range(HEIGHT) for x in range(WIDTH))
+
+
+def _unit_unreachable(grid: Sequence[Sequence[Tile]]) -> bool:
+    starts = [
+        (ax, ay)
+        for ay in (0, HEIGHT - BASE_SIZE)
+        for ax in (0, WIDTH - BASE_SIZE)
+        if can_place_unit(grid, ax, ay)
+    ]
+    seen = set(starts)
+    q: Deque[Tuple[int, int]] = deque(starts)
+    while q:
+        ax, ay = q.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = ax + dx, ay + dy
+            if (nx, ny) not in seen and can_place_unit(grid, nx, ny):
+                seen.add((nx, ny))
+                q.append((nx, ny))
+    return any(
+        can_place_unit(grid, ax, ay) and (ax, ay) not in seen
+        for ay in range(HEIGHT - BASE_SIZE + 1)
+        for ax in range(WIDTH - BASE_SIZE + 1)
+    )
+
+
+def _layout_ok(grid: Sequence[Sequence[Tile]], zone: Set[Tuple[int, int]]) -> bool:
+    raw = [[1 if grid[y][x] == Tile.WALL else 0 for x in range(WIDTH)] for y in range(HEIGHT)]
+    if any(grid[y][x] == Tile.WALL for x, y in zone):
+        return False
+    if not walls_tile_as_2x1(raw) or not walls_are_one_thick(raw):
+        return False
+    if _narrow_gaps(grid) or _small_component(grid) or _straight_open(grid) or not _center_ok(grid):
+        return False
+    if _floor_sealed(grid, zone) or _unit_unreachable(grid):
+        return False
+    return _corner_route(grid, (0, 0), (WIDTH - BASE_SIZE, 0), 0, 13) and _corner_route(
+        grid, (0, HEIGHT - BASE_SIZE), (WIDTH - BASE_SIZE, HEIGHT - BASE_SIZE), 18, 31
+    )
+
+
+def _side_touch(grid: Sequence[Sequence[Tile]], cells: Sequence[Tuple[int, int]]) -> bool:
+    marked = set(cells)
+    for x, y in cells:
+        for dx in (-1, 1):
+            nx = x + dx
+            if 0 <= nx < WIDTH and grid[y][nx] == Tile.WALL and (nx, y) not in marked:
+                return True
+    return False
+
+
+def _try_brick(
+    grid: List[List[Tile]], zone: Set[Tuple[int, int]], cells: Sequence[Tuple[int, int]], clean: bool
+) -> bool:
+    uniq = list(dict.fromkeys(cells))
+    if any(
+        (x, y) in zone or not in_bounds(x, y) or grid[y][x] == Tile.WALL
+        for x, y in uniq
+    ):
+        return False
+    if clean and _side_touch(grid, uniq):
+        return False
+    for x, y in uniq:
+        grid[y][x] = Tile.WALL
+    if _layout_ok(grid, zone) and _wall_count(grid) <= 180:
+        return True
+    for x, y in uniq:
+        grid[y][x] = Tile.FLOOR
+    return False
+
+
+def _shuffle(rng: Callable[[], float], items: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    out = list(items)
+    for i in range(len(out) - 1, 0, -1):
+        j = int(rng() * (i + 1))
+        out[i], out[j] = out[j], out[i]
+    return out
+
+
+def _clone_grid(grid: Sequence[Sequence[Tile]]) -> List[List[Tile]]:
+    return [list(row) for row in grid]
+
+
+def _densify(
+    grid: List[List[Tile]], zone: Set[Tuple[int, int]], seed: int, target: int = 152, salt: int = 123
+) -> None:
+    """Добирает зеркальные стойки 2×1, сохраняя проходы и щели."""
+    rng = _rng(seed + salt)
+    vertical = _shuffle(rng, [(x, y) for y in range(1, HEIGHT - 2) for x in range(PLAY_X0, 14)])
+    for clean in (True, False):
+        for x, y in vertical:
+            if _wall_count(grid) >= target:
+                return
+            _try_brick(grid, zone, ((x, y), (x, y + 1), (WIDTH - 1 - x, y), (WIDTH - 1 - x, y + 1)), clean)
+    horizontal = _shuffle(rng, [(x, y) for y in range(1, HEIGHT - 1) for x in range(PLAY_X0, 15)])
+    for clean in (True, False):
+        for x, y in horizontal:
+            if _wall_count(grid) >= target:
+                return
+            _try_brick(grid, zone, ((x, y), (x + 1, y), (WIDTH - 2 - x, y), (WIDTH - 1 - x, y)), clean)
 
 
 def build_arena_layout(
@@ -441,6 +664,17 @@ def _build_once(
     for y in range(HEIGHT):
         for x in range(WIDTH):
             grid[y][x] = Tile(raw[y][x])
+    base = _clone_grid(grid)
+    chosen = grid
+    for salt in (123, 0, 14, 21, 84, 182):
+        grid = _clone_grid(base)
+        _densify(grid, zone, seed, salt=salt)
+        if _layout_ok(grid, zone) and _wall_count(grid) >= 150:
+            chosen = grid
+            break
+        if _wall_count(grid) > _wall_count(chosen):
+            chosen = grid
+    grid = chosen
     mark_spawn(grid, spec)
     analysis = analyze_map(grid, spec)
     return MapResult(

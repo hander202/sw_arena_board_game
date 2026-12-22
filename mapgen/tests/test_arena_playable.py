@@ -183,9 +183,9 @@ def test_center_has_cover_without_sealing():
 
 
 def test_medium_wall_density():
-    for seed in PLAY_SEEDS:
+    for seed in range(36):
         res = generate_map(GenerationConfig(map_type=MapType.ARENA, seed=seed))
-        assert 96 <= res.walls_used <= 220, f"seed={seed} walls={res.walls_used}"
+        assert 150 <= res.walls_used <= 180, f"seed={seed} walls={res.walls_used}"
         assert res.walls_used <= res.wall_budget
 
 
@@ -259,6 +259,66 @@ def test_no_narrow_wall_holes():
         grid = _grid(generate_map(GenerationConfig(map_type=MapType.ARENA, seed=seed)))
         gaps = _narrow_wall_gaps(grid)
         assert gaps == [], f"seed={seed} gaps={gaps}"
+
+
+def _walk_reachable(grid):
+    seen = set()
+    q = deque()
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            if grid[y][x] == Tile.SPAWN:
+                seen.add((x, y))
+                q.append((x, y))
+    while q:
+        x, y = q.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < WIDTH and 0 <= ny < HEIGHT and (nx, ny) not in seen and grid[ny][nx] != Tile.WALL:
+                seen.add((nx, ny))
+                q.append((nx, ny))
+    return seen
+
+
+def _unit_reachable(grid):
+    starts = [
+        (ax, ay)
+        for ay in (0, HEIGHT - BASE_W)
+        for ax in (0, WIDTH - BASE_W)
+        if can_place_unit(grid, ax, ay)
+    ]
+    seen = set(starts)
+    q = deque(starts)
+    while q:
+        ax, ay = q.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = ax + dx, ay + dy
+            if (nx, ny) in seen or not can_place_unit(grid, nx, ny):
+                continue
+            seen.add((nx, ny))
+            q.append((nx, ny))
+    return seen
+
+
+def test_implied_rooms_have_real_passages():
+    """Комната или карман с полом должны быть достижимы, в том числе фигуркой 4×4."""
+    for seed in range(36):
+        grid = _grid(generate_map(GenerationConfig(map_type=MapType.ARENA, seed=seed)))
+        walked = _walk_reachable(grid)
+        sealed = [
+            (x, y)
+            for y in range(HEIGHT)
+            for x in range(WIDTH)
+            if grid[y][x] != Tile.WALL and (x, y) not in walked
+        ]
+        assert sealed == [], f"seed={seed} sealed={sealed[:8]}"
+        reached = _unit_reachable(grid)
+        blocked = [
+            (ax, ay)
+            for ay in range(HEIGHT - BASE_W + 1)
+            for ax in range(WIDTH - BASE_W + 1)
+            if can_place_unit(grid, ax, ay) and (ax, ay) not in reached
+        ]
+        assert blocked == [], f"seed={seed} unreachable_4x4={blocked[:8]}"
 
 
 def _wall_components(grid):
