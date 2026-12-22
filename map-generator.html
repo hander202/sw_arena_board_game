@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Генератор карт — LEGO Star Wars</title>
+  <style>
+    :root {
+      --bg: #12141a;
+      --surface: #1c2029;
+      --surface-2: #252b36;
+      --text: #eef0f3;
+      --muted: #93a0b0;
+      --accent: #e7b84a;
+      --accent-2: #5c9ded;
+      --border: #343c4a;
+      --ok: #5ed39a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -20%, #1e2633 0%, var(--bg) 55%);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: rgba(28, 32, 41, 0.85);
+      backdrop-filter: blur(8px);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+    }
+    header a {
+      color: var(--accent-2);
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    header a:hover { text-decoration: underline; }
+    .layout {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      gap: 0;
+      min-height: calc(100vh - 58px);
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    aside {
+      padding: 1.25rem 1.25rem 2rem;
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .panel-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 0 0 1rem;
+    }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin: 0.9rem 0 0.35rem;
+    }
+    select, input[type="number"], input[type="text"] {
+      width: 100%;
+      padding: 0.55rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    select:focus, input:focus {
+      outline: 2px solid rgba(92, 157, 237, 0.35);
+      border-color: var(--accent-2);
+    }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.5rem;
+      margin-top: 1.25rem;
+    }
+    button {
+      padding: 0.65rem 0.75rem;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    #btnGen {
+      background: linear-gradient(180deg, #f0c866, var(--accent));
+      color: #1a1408;
+    }
+    #btnGen:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+    #btnSave {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button:hover { filter: brightness(1.06); }
+    .stats {
+      margin-top: 1.25rem;
+      padding: 0.85rem 1rem;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .stats strong { color: var(--text); }
+    .stats .ok { color: var(--ok); }
+    .notes {
+      margin-top: 0.75rem;
+      padding-left: 1.1rem;
+      color: #b8c4d4;
+    }
+    .notes li { margin: 0.25rem 0; }
+    .legend {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      margin-top: 1rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .legend span { display: flex; align-items: center; gap: 0.45rem; }
+    .swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      flex-shrink: 0;
+    }
+    .export-hint {
+      margin-top: 1rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    main.preview {
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+    }
+    .canvas-wrap {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    }
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      max-width: min(100%, 1536px);
+      height: auto;
+    }
+    .plate-labels {
+      display: flex;
+      width: 100%;
+      max-width: min(100%, 1536px);
+      margin-bottom: 0.5rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .plate-labels span { flex: 1; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Генератор карт · 32×32 studs</h1>
+    <a href="game.html">Правила игры</a>
+  </header>
+  <div class="layout">
+    <aside>
+      <p class="panel-title">Параметры</p>
+
+      <p class="export-hint">Арена: два прохода с вертикальными укрытиями, зеркало лево/право. Темы: Коридоры, Карманы, Ступени. Стены — детали 2×1. Проёмы от 4 stud, без узких дыр. На карте сетка и точки stud для сборки.</p>
+
+      <label for="wallBudget">Лимит стен в stud (2 stud на деталь 2×1)</label>
+      <input type="number" id="wallBudget" min="40" max="400" value="280" />
+
+      <label for="seed">Сид (пусто = случайно)</label>
+      <input type="text" id="seed" placeholder="например 42" />
+
+      <div class="btn-row">
+        <button type="button" id="btnGen">Сгенерировать</button>
+        <button type="button" id="btnSave">Сохранить JPG</button>
+      </div>
+
+      <div class="stats" id="stats">Нажмите «Сгенерировать» — расчёт занимает несколько секунд.</div>
+      <ul class="notes" id="playNotes"></ul>
+
+      <div class="legend">
+        <span><span class="swatch" style="background:#3a3f47"></span> Пол (тёмно-серый)</span>
+        <span><span class="swatch" style="background:#a8adb5"></span> Стена 2×1 (светло-серый)</span>
+        <span><span class="swatch" style="background:#3d6b52"></span> Деплой</span>
+        <span><span class="swatch" style="border:2px solid rgba(231,195,90,.9);background:transparent"></span> Край пластины 32×32</span>
+      </div>
+
+      <p class="export-hint">Экспорт: 768×768 px (24 px на stud). Визуальный ревью: сид <strong>31111</strong>.</p>
+    </aside>
+    <main class="preview">
+      <div class="plate-labels">
+        <span>Пластина 32×32</span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="mapCanvas" width="768" height="768"></canvas>
+      </div>
+    </main>
+  </div>
+
+  <script src="map-engine.js?v=12"></script>
+  <script>
+    if (!window.LegoMapEngine) {
+      document.body.insertAdjacentHTML(
+        "afterbegin",
+        '<p style="margin:1rem;color:#ffb4b4">Не загрузился map-engine.js. Откройте страницу через локальный сервер (не file://).</p>'
+      );
+    }
+    const E = window.LegoMapEngine;
+    let lastResult = null;
+
+    function runGenerate() {
+      if (!window.LegoMapEngine) return;
+      const btn = document.getElementById("btnGen");
+      btn.disabled = true;
+      const prevLabel = btn.textContent;
+      btn.textContent = "Генерация…";
+
+      try {
+        const mapType = "arena";
+        const wallBudget = Math.min(400, Math.max(40, Number(document.getElementById("wallBudget").value) || E.DEFAULT_WALL_BUDGET));
+        const seedEl = document.getElementById("seed");
+        const userSeed = seedEl.value.trim() !== "";
+        const seed = E.parseSeedInput(seedEl.value);
+
+        lastResult = E.generateMap({ mapType, wallBudget, seed });
+        if (userSeed) seedEl.value = String(lastResult.seed);
+
+        E.drawMap(document.getElementById("mapCanvas"), lastResult, E.EXPORT_CELL_PX);
+        renderStats(lastResult);
+      } catch (err) {
+        console.error(err);
+        document.getElementById("stats").innerHTML = `<span style="color:#ffb4b4">Ошибка: ${err.message || err}</span>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prevLabel;
+      }
+    }
+
+    function renderStats(result) {
+      const a = result.analysis;
+      document.getElementById("stats").innerHTML =
+        `Сид: <strong>${result.seed}</strong><br>` +
+        `Карта: <strong>${result.mapLabel}</strong> · тема: <strong>${result.themeLabel ?? "—"}</strong> · деплой: ${result.deployLabel}<br>` +
+        `Стен (stud): <strong>${result.wallsUsed}</strong> / ${result.wallBudget} (${Math.round(100 * result.wallsUsed / result.wallBudget)}%)<br>` +
+        `Путь фигурки 4×4: <strong>${a.basePathSteps}</strong> шагов · <span class="${a.baseConnected ? "ok" : ""}">${a.baseConnected ? "связность есть" : "нет пути"}</span>`;
+
+      const ul = document.getElementById("playNotes");
+      ul.innerHTML = "";
+      for (const note of a.playNotes) {
+        const li = document.createElement("li");
+        li.textContent = note;
+        ul.appendChild(li);
+      }
+    }
+
+    function saveJpg() {
+      const canvas = document.getElementById("mapCanvas");
+      const link = document.createElement("a");
+      link.download = `lego-map-${lastResult?.mapType ?? "map"}-${lastResult?.seed ?? "x"}.jpg`;
+      link.href = canvas.toDataURL("image/jpeg", 0.93);
+      link.click();
+    }
+
+    document.getElementById("btnGen").addEventListener("click", runGenerate);
+    document.getElementById("btnSave").addEventListener("click", saveJpg);
+  </script>
+</body>
+</html>

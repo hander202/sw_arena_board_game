@@ -1,0 +1,492 @@
+/** Порт mapgen/plate_engine.py — пластина 32×32, 4×4, стены 2×1. */
+(() => {
+  const WIDTH = 32;
+  const HEIGHT = 32;
+  const BASE_SIZE = 4;
+  const EDGE_DEPTH = 4;
+  const PLAY_X0 = 4;
+  const PLAY_X1 = 27;
+  const EXPORT_CELL_PX = 24;
+  const DEFAULT_WALL_BUDGET = 280;
+
+  const TILE = { FLOOR: 0, WALL: 1, CONNECTOR: 2, SPAWN: 3, SEAM: 4 };
+  const MapType = { ARENA: "arena" };
+  const MAP_LABEL = { arena: "Арена" };
+  const DeployLayout = { EDGES: "edges_4" };
+  const DEPLOY_LABELS = { edges_4: "Полосы 4 stud у краёв" };
+
+  const ARENA_THEMES = [
+    ["Коридоры", [0]],
+    ["Карманы", [1]],
+    ["Ступени", [2]],
+  ];
+
+  function makeRng(seed) {
+    let t = seed >>> 0;
+    return () => {
+      t = (t + 0x6d2b79f5) >>> 0;
+      let r = Math.imul(t ^ (t >>> 15), 1 | t) >>> 0;
+      r = (r ^ (r + Math.imul(r ^ (r >>> 7), 61 | r))) >>> 0;
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function parseSeedInput(raw) {
+    if (raw == null || String(raw).trim() === "") {
+      return (Date.now() ^ (Math.random() * 1e9)) >>> 0;
+    }
+    const n = Number(raw);
+    if (!Number.isNaN(n)) return n >>> 0;
+    let h = 2166136261;
+    for (const ch of String(raw)) {
+      h ^= ch.charCodeAt(0);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function spawnCells() {
+    const cells = [];
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < EDGE_DEPTH; x++) cells.push([x, y]);
+      for (let x = WIDTH - EDGE_DEPTH; x < WIDTH; x++) cells.push([x, y]);
+    }
+    return cells;
+  }
+
+  function spawnSet() {
+    return new Set(spawnCells().map(([x, y]) => `${x},${y}`));
+  }
+
+  function emptyGrid() {
+    return Array.from({ length: HEIGHT }, () => new Uint8Array(WIDTH));
+  }
+
+  function inBounds(x, y) {
+    return x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT;
+  }
+
+  function brickCells(x, y, horizontal) {
+    return horizontal
+      ? [
+          [x, y],
+          [x + 1, y],
+        ]
+      : [
+          [x, y],
+          [x, y + 1],
+        ];
+  }
+
+  function wouldThicken(grid, cells) {
+    const marked = new Set(cells.map(([x, y]) => `${x},${y}`));
+    for (const [x, y] of cells) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [-1, 0],
+        [0, -1],
+        [-1, -1],
+      ]) {
+        const x0 = x + dx;
+        const y0 = y + dy;
+        const block = [
+          [x0, y0],
+          [x0 + 1, y0],
+          [x0, y0 + 1],
+          [x0 + 1, y0 + 1],
+        ];
+        if (!block.every(([cx, cy]) => inBounds(cx, cy))) continue;
+        if (block.every(([cx, cy]) => marked.has(`${cx},${cy}`) || grid[cy][cx] === TILE.WALL)) return true;
+      }
+    }
+    return false;
+  }
+
+  function placeWall2x1(grid, x, y, horizontal, budget, zone) {
+    const cells = brickCells(x, y, horizontal);
+    if (!cells.every(([cx, cy]) => inBounds(cx, cy))) return false;
+    if (cells.some(([cx, cy]) => zone.has(`${cx},${cy}`))) return false;
+    if (cells.some(([cx]) => cx < PLAY_X0 || cx > PLAY_X1)) return false;
+    if (cells.some(([cx, cy]) => grid[cy][cx] === TILE.WALL)) return false;
+    if (wouldThicken(grid, cells)) return false;
+    if (budget.left < 2) return false;
+    budget.left -= 2;
+    for (const [cx, cy] of cells) grid[cy][cx] = TILE.WALL;
+    return true;
+  }
+
+  function placeMirror(grid, x, y, horizontal, budget, zone) {
+    placeWall2x1(grid, x, y, horizontal, budget, zone);
+    const mx = horizontal ? WIDTH - 2 - x : WIDTH - 1 - x;
+    if (mx !== x) placeWall2x1(grid, mx, y, horizontal, budget, zone);
+  }
+
+  function placeRun(grid, x, y, bricks, horizontal, budget, zone) {
+    for (let i = 0; i < bricks; i++) {
+      if (horizontal) placeMirror(grid, x + i * 2, y, true, budget, zone);
+      else placeMirror(grid, x, y + i * 2, false, budget, zone);
+    }
+  }
+
+  function placeSeparator(grid, y, gaps, budget, zone) {
+    const blocked = new Set();
+    for (const [start, width] of gaps) {
+      for (let i = 0; i < width; i++) {
+        blocked.add(start + i);
+        blocked.add(WIDTH - 1 - (start + i));
+      }
+    }
+    let x = PLAY_X0;
+    while (x <= PLAY_X1 - 1) {
+      if (blocked.has(x) || blocked.has(x + 1)) {
+        x += 1;
+        continue;
+      }
+      if (placeWall2x1(grid, x, y, true, budget, zone)) {
+        const mx = WIDTH - 2 - x;
+        if (mx !== x) placeWall2x1(grid, mx, y, true, budget, zone);
+        x += 2;
+      } else {
+        x += 1;
+      }
+    }
+  }
+
+  function divider(grid, budget, zone, gap) {
+    placeSeparator(grid, 15, [[gap, 6]], budget, zone);
+  }
+
+  function pillar(grid, budget, zone, x, y, bricks) {
+    placeRun(grid, x, y, bricks, false, budget, zone);
+  }
+
+  function rails(grid, budget, zone, bricks) {
+    placeRun(grid, 4, 0, bricks, true, budget, zone);
+    placeRun(grid, 4, 31, bricks, true, budget, zone);
+  }
+
+  function weave(grid, budget, zone, outerX, innerX) {
+    pillar(grid, budget, zone, outerX, 1, 4);
+    pillar(grid, budget, zone, innerX, 6, 3);
+    pillar(grid, budget, zone, innerX, 16, 2);
+    pillar(grid, budget, zone, innerX, 20, 3);
+    pillar(grid, budget, zone, outerX, 23, 4);
+  }
+
+  function coversCorridors(grid, rng, budget, zone) {
+    divider(grid, budget, zone, 8);
+    weave(grid, budget, zone, 7, 12);
+    rails(grid, budget, zone, rng() > 0.5 ? 5 : 4);
+  }
+
+  function coversPockets(grid, rng, budget, zone) {
+    divider(grid, budget, zone, 8);
+    pillar(grid, budget, zone, 7, 1, 4);
+    pillar(grid, budget, zone, 12, 6, 3);
+    pillar(grid, budget, zone, 13, 12, 2);
+    pillar(grid, budget, zone, 13, 16, 2);
+    pillar(grid, budget, zone, 12, 20, 3);
+    pillar(grid, budget, zone, 7, 23, 4);
+    rails(grid, budget, zone, rng() > 0.5 ? 5 : 4);
+  }
+
+  function coversSteps(grid, rng, budget, zone) {
+    divider(grid, budget, zone, 8);
+    if (rng() > 0.5) {
+      weave(grid, budget, zone, 6, 11);
+      rails(grid, budget, zone, 5);
+    } else {
+      weave(grid, budget, zone, 8, 13);
+      rails(grid, budget, zone, 4);
+    }
+  }
+
+  function buildArena(grid, rng, budget, zone, themeLabel) {
+    if (themeLabel === "Карманы") coversPockets(grid, rng, budget, zone);
+    else if (themeLabel === "Ступени") coversSteps(grid, rng, budget, zone);
+    else coversCorridors(grid, rng, budget, zone);
+  }
+
+  function wallCells(grid) {
+    const walls = [];
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) if (grid[y][x] === TILE.WALL) walls.push([x, y]);
+    }
+    return walls;
+  }
+
+  function canTile(remaining) {
+    if (remaining.size === 0) return true;
+    const first = [...remaining]
+      .map((key) => key.split(",").map(Number))
+      .sort((a, b) => a[1] - b[1] || a[0] - b[0])[0];
+    const [x, y] = first;
+    for (const [nx, ny] of [
+      [x + 1, y],
+      [x, y + 1],
+    ]) {
+      const key = `${nx},${ny}`;
+      if (!remaining.has(key)) continue;
+      const nxt = new Set(remaining);
+      nxt.delete(`${x},${y}`);
+      nxt.delete(key);
+      if (canTile(nxt)) return true;
+    }
+    return false;
+  }
+
+  function wallsTileAs2x1(grid) {
+    return canTile(new Set(wallCells(grid).map(([x, y]) => `${x},${y}`)));
+  }
+
+  function wallsAreOneThick(grid) {
+    for (let y = 0; y < HEIGHT - 1; y++) {
+      for (let x = 0; x < WIDTH - 1; x++) {
+        if (
+          grid[y][x] === TILE.WALL &&
+          grid[y][x + 1] === TILE.WALL &&
+          grid[y + 1][x] === TILE.WALL &&
+          grid[y + 1][x + 1] === TILE.WALL
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function enforceWalls(grid, zone) {
+    for (const key of zone) {
+      const [x, y] = key.split(",").map(Number);
+      if (inBounds(x, y) && grid[y][x] === TILE.WALL) grid[y][x] = TILE.FLOOR;
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const walls = wallCells(grid);
+      const set = new Set(walls.map(([x, y]) => `${x},${y}`));
+      for (const [x, y] of walls) {
+        const paired =
+          set.has(`${x + 1},${y}`) || set.has(`${x - 1},${y}`) || set.has(`${x},${y + 1}`) || set.has(`${x},${y - 1}`);
+        if (!paired) {
+          grid[y][x] = TILE.FLOOR;
+          changed = true;
+        }
+      }
+      if (!wallsAreOneThick(grid)) {
+        for (let y = 0; y < HEIGHT - 1; y++) {
+          for (let x = 0; x < WIDTH - 1; x++) {
+            if (
+              grid[y][x] === TILE.WALL &&
+              grid[y][x + 1] === TILE.WALL &&
+              grid[y + 1][x] === TILE.WALL &&
+              grid[y + 1][x + 1] === TILE.WALL
+            ) {
+              grid[y][x] = TILE.FLOOR;
+              changed = true;
+            }
+          }
+        }
+      }
+      if (!wallsTileAs2x1(grid)) {
+        const left = wallCells(grid);
+        if (left.length) {
+          left.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+          const [x, y] = left[0];
+          grid[y][x] = TILE.FLOOR;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  function footPrint(ax, ay) {
+    const out = [];
+    for (let dy = 0; dy < BASE_SIZE; dy++) {
+      for (let dx = 0; dx < BASE_SIZE; dx++) out.push([ax + dx, ay + dy]);
+    }
+    return out;
+  }
+
+  function canPlace(grid, ax, ay) {
+    return footPrint(ax, ay).every(([x, y]) => inBounds(x, y) && (grid[y][x] === TILE.FLOOR || grid[y][x] === TILE.SPAWN));
+  }
+
+  function spawnStarts(grid, side) {
+    const zone = spawnSet();
+    const xs =
+      side === "left"
+        ? Array.from({ length: WIDTH >> 1 }, (_, i) => i)
+        : Array.from({ length: WIDTH >> 1 }, (_, i) => (WIDTH >> 1) + i);
+    const out = [];
+    for (let ay = 0; ay <= HEIGHT - BASE_SIZE; ay++) {
+      for (const ax of xs) {
+        if (!footPrint(ax, ay).every(([cx, cy]) => zone.has(`${cx},${cy}`))) continue;
+        if (canPlace(grid, ax, ay)) out.push([ax, ay]);
+      }
+    }
+    return out;
+  }
+
+  function bfsUnit(grid) {
+    const starts = spawnStarts(grid, "left");
+    const goals = new Set(spawnStarts(grid, "right").map((p) => p.join(",")));
+    const q = [];
+    const seen = new Set();
+    for (const [ax, ay] of starts) {
+      seen.add(`${ax},${ay}`);
+      q.push([ax, ay, 0]);
+    }
+    let qi = 0;
+    while (qi < q.length) {
+      const [ax, ay, d] = q[qi++];
+      if (goals.has(`${ax},${ay}`)) return d;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nax = ax + dx;
+        const nay = ay + dy;
+        if (!canPlace(grid, nax, nay)) continue;
+        const k = `${nax},${nay}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        q.push([nax, nay, d + 1]);
+      }
+    }
+    return null;
+  }
+
+  function countWalls(grid) {
+    let n = 0;
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) if (grid[y][x] === TILE.WALL) n++;
+    }
+    return n;
+  }
+
+  function pickTheme(seed) {
+    return ARENA_THEMES[seed % 3] ?? ARENA_THEMES[0];
+  }
+
+  function markSpawn(grid) {
+    for (const [x, y] of spawnCells()) {
+      if (grid[y][x] === TILE.FLOOR) grid[y][x] = TILE.SPAWN;
+    }
+  }
+
+  function validateWalls(grid, zone) {
+    const issues = [];
+    if (!wallsTileAs2x1(grid)) issues.push("walls_not_2x1_bricks");
+    if (!wallsAreOneThick(grid)) issues.push("walls_thicker_than_1");
+    return issues;
+  }
+
+  function buildOnce(wallBudget, seed, themeLabel) {
+    const rng = makeRng(seed);
+    const grid = emptyGrid();
+    const budget = { left: wallBudget };
+    const zone = spawnSet();
+    buildArena(grid, rng, budget, zone, themeLabel);
+    enforceWalls(grid, zone);
+    markSpawn(grid);
+    const baseSteps = bfsUnit(grid);
+    return {
+      grid,
+      seed,
+      mapType: MapType.ARENA,
+      mapLabel: MAP_LABEL.arena,
+      wallsUsed: countWalls(grid),
+      wallBudget,
+      deploy: DeployLayout.EDGES,
+      deployLabel: DEPLOY_LABELS.edges_4,
+      themeLabel,
+      analysis: {
+        baseConnected: baseSteps != null,
+        basePathSteps: baseSteps ?? -1,
+        playNotes: [
+          "Арена 32×32: два прохода с преградами, зеркало лево/право, стены 2×1.",
+          baseSteps != null ? `Путь 4×4: ~${baseSteps} шагов.` : "Нет пути 4×4.",
+        ],
+      },
+    };
+  }
+
+  function generateMap({ mapType, wallBudget = DEFAULT_WALL_BUDGET, seed = 0 }) {
+    const themeLabel = pickTheme(seed >>> 0)[0];
+    let best = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const s = (seed + attempt * 991) >>> 0;
+      const res = buildOnce(wallBudget, s, themeLabel);
+      if (res.analysis.baseConnected && validateWalls(res.grid, spawnSet()).length === 0) {
+        best = res;
+        break;
+      }
+    }
+    const out = best ?? buildOnce(wallBudget, seed >>> 0, themeLabel);
+    out.seed = seed >>> 0;
+    return out;
+  }
+
+  const COLORS = {
+    [TILE.FLOOR]: "#3a3f47",
+    [TILE.WALL]: "#a8adb5",
+    [TILE.SPAWN]: "#3d6b52",
+  };
+
+  function drawStudGrid(ctx, cellPx) {
+    const r = Math.max(2, cellPx * 0.17);
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const px = x * cellPx;
+        const py = y * cellPx;
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.28)";
+        ctx.strokeRect(px + 0.5, py + 0.5, cellPx - 1, cellPx - 1);
+        const cx = px + cellPx / 2;
+        const cy = py + cellPx / 2;
+        ctx.fillStyle = "rgba(15, 17, 20, 0.38)";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.beginPath();
+        ctx.arc(cx - 0.4, cy - 0.4, Math.max(1, r * 0.35), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function drawMap(canvas, result, cellPx = EXPORT_CELL_PX) {
+    const { grid } = result;
+    canvas.width = WIDTH * cellPx;
+    canvas.height = HEIGHT * cellPx;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const t = grid[y][x];
+        ctx.fillStyle = COLORS[t] ?? "#3a3f47";
+        ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+      }
+    }
+    drawStudGrid(ctx, cellPx);
+    ctx.strokeStyle = "rgba(231, 195, 90, 0.9)";
+    ctx.lineWidth = Math.max(2, cellPx / 6);
+    const lw = ctx.lineWidth;
+    ctx.strokeRect(lw / 2, lw / 2, WIDTH * cellPx - lw, HEIGHT * cellPx - lw);
+  }
+
+  window.LegoMapEngine = {
+    TILE,
+    MapType,
+    WIDTH,
+    HEIGHT,
+    EXPORT_CELL_PX,
+    DEFAULT_WALL_BUDGET,
+    parseSeedInput,
+    generateMap,
+    drawMap,
+  };
+})();
